@@ -1,4 +1,3 @@
-// lib/parser/package-parser.ts
 /**
  * Transforms a raw `package.json` (plus an optional pre-fetched transitive
  * manifest map) into a render-ready `DependencyGraph`.

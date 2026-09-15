@@ -1,4 +1,3 @@
-// lib/parser/force-layout.ts
 import type { DependencyGraph } from "@/types/graph";
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5)); // ~2.39996

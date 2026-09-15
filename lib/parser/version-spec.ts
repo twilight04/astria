@@ -1,4 +1,3 @@
-// lib/parser/version-spec.ts
 /**
  * Classifies raw dependency specifiers without pulling in a full semver
  * implementation. We only need to know *what kind* of range this is and, when

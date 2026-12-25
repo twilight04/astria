@@ -6,9 +6,10 @@ import { shellRadius } from "@/lib/parser/force-layout";
 
 interface Props {
   maxDepth: number;
+  directCount: number;
 }
 
-function circlePoints(radius: number, segments = 128): [number, number, number][] {
+function circlePoints(radius: number, segments = 144): [number, number, number][] {
   const pts: [number, number, number][] = [];
   for (let i = 0; i <= segments; i++) {
     const angle = (i / segments) * Math.PI * 2;
@@ -18,93 +19,108 @@ function circlePoints(radius: number, segments = 128): [number, number, number][
 }
 
 /**
- * Astronomical orrery reference rings aligned exactly to each dependency depth
- * shell. Gives immediate spatial grounding and editorial precision.
+ * Quiet equatorial orrery reference rings synced to the clustered layout.
  */
-export function OrbitalRings({ maxDepth }: Props) {
-  const depths = useMemo(() => {
-    const capped = Math.max(1, Math.min(maxDepth, 6));
-    return Array.from({ length: capped }, (_, i) => i + 1);
-  }, [maxDepth]);
-
-  const outerRadius = useMemo(
-    () => shellRadius(Math.max(1, Math.min(maxDepth, 6))) + 1.8,
-    [maxDepth],
+export function OrbitalRings({ maxDepth, directCount }: Props) {
+  const primaryR = useMemo(
+    () => shellRadius(1, directCount),
+    [directCount],
+  );
+  const outerR = useMemo(
+    () => shellRadius(Math.max(1, Math.min(maxDepth, 4)), directCount) + 2.2,
+    [maxDepth, directCount],
   );
 
-  const rings = useMemo(
-    () =>
-      depths.map((depth) => {
-        const radius = shellRadius(depth);
-        return {
-          depth,
-          radius,
-          points: circlePoints(radius, 128),
-        };
-      }),
-    [depths],
-  );
+  const rings = useMemo(() => {
+    const list: Array<{ label: string; radius: number; opacity: number; points: [number, number, number][] }> = [
+      {
+        label: "D1",
+        radius: primaryR,
+        opacity: 0.14,
+        points: circlePoints(primaryR),
+      },
+    ];
+    if (maxDepth >= 2) {
+      const r2 = shellRadius(2, directCount);
+      list.push({
+        label: "D2",
+        radius: r2,
+        opacity: 0.06,
+        points: circlePoints(r2),
+      });
+    }
+    return list;
+  }, [primaryR, maxDepth, directCount]);
 
   const cardinalAxes = useMemo<[number, number, number][][]>(
     () => [
       [
-        [-outerRadius, 0, 0],
-        [outerRadius, 0, 0],
+        [-outerR, 0, 0],
+        [outerR, 0, 0],
       ],
       [
-        [0, 0, -outerRadius],
-        [0, 0, outerRadius],
+        [0, 0, -outerR],
+        [0, 0, outerR],
       ],
     ],
-    [outerRadius],
+    [outerR],
   );
 
-  const tickMarks = useMemo<[number, number, number][][]>(() => {
-    const ticks: [number, number, number][][] = [];
-    for (let i = 0; i < 36; i++) {
-      const angle = (i / 36) * Math.PI * 2;
-      const major = i % 9 === 0;
-      const inner = outerRadius - (major ? 0.55 : 0.25);
-      const outer = outerRadius + (major ? 0.2 : 0);
-      ticks.push([
+  const ticks = useMemo<[number, number, number][][]>(() => {
+    const arr: [number, number, number][][] = [];
+    for (let i = 0; i < 48; i++) {
+      const angle = (i / 48) * Math.PI * 2;
+      const major = i % 12 === 0;
+      const inner = outerR - (major ? 0.65 : 0.28);
+      const outer = outerR + (major ? 0.2 : 0);
+      arr.push([
         [Math.cos(angle) * inner, 0, Math.sin(angle) * inner],
         [Math.cos(angle) * outer, 0, Math.sin(angle) * outer],
       ]);
     }
-    return ticks;
-  }, [outerRadius]);
+    return arr;
+  }, [outerR]);
 
   return (
     <group>
-      {/* Subtle equatorial depth shells */}
-      {rings.map(({ depth, radius, points }) => (
-        <group key={depth}>
+      {rings.map((ring) => (
+        <group key={ring.label}>
           <Line
-            points={points}
+            points={ring.points}
             color="#f4f3ef"
-            opacity={depth === 1 ? 0.11 : 0.065}
+            opacity={ring.opacity}
             transparent
             lineWidth={0.75}
             depthWrite={false}
           />
           <Text
-            position={[radius + 0.05, 0.06, 0.42]}
+            position={[ring.radius + 0.18, 0.02, 0.45]}
             rotation={[-Math.PI / 2, 0, 0]}
-            fontSize={0.22}
-            color="#f4f3ef"
-            fillOpacity={0.28}
+            fontSize={0.24}
+            color="#e2b872"
+            fillOpacity={0.42}
             letterSpacing={0.14}
             anchorX="left"
             anchorY="middle"
           >
-            {`D${depth}`}
+            {ring.label}
           </Text>
         </group>
       ))}
 
-      {/* Faint outer reticle ring */}
+      {/* Inner anchor reticle around root */}
       <Line
-        points={circlePoints(outerRadius, 160)}
+        points={circlePoints(2.2, 96)}
+        color="#e2b872"
+        opacity={0.12}
+        transparent
+        lineWidth={0.6}
+        depthWrite={false}
+      />
+
+      {/* Outer compass perimeter */}
+      <Line
+        points={circlePoints(outerR, 160)}
         color="#f4f3ef"
         opacity={0.045}
         transparent
@@ -112,26 +128,24 @@ export function OrbitalRings({ maxDepth }: Props) {
         depthWrite={false}
       />
 
-      {/* Cardinal crosshair axes */}
       {cardinalAxes.map((axis, idx) => (
         <Line
           key={idx}
           points={axis}
           color="#f4f3ef"
-          opacity={0.04}
+          opacity={0.035}
           transparent
           lineWidth={0.5}
           depthWrite={false}
         />
       ))}
 
-      {/* Degree tick marks along outer compass */}
-      {tickMarks.map((tick, idx) => (
+      {ticks.map((tick, idx) => (
         <Line
           key={idx}
           points={tick}
           color="#f4f3ef"
-          opacity={idx % 9 === 0 ? 0.14 : 0.05}
+          opacity={idx % 12 === 0 ? 0.14 : 0.05}
           transparent
           lineWidth={0.6}
           depthWrite={false}

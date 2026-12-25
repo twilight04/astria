@@ -3,19 +3,28 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
-import type { ComponentRef } from "react";
+import type { ComponentRef, RefObject } from "react";
 import * as THREE from "three";
 import { useGraphStore } from "@/store/use-graph-store";
 import { shellRadius } from "@/lib/parser/force-layout";
 
+const MIN_DISTANCE = 3.2;
+const MAX_DISTANCE = 92;
+
+interface CameraRigProps {
+  stageRef: RefObject<THREE.Group | null>;
+  onUserInteract?: (active: boolean) => void;
+}
+
 /**
- * Damped camera controller that frames newly loaded graphs and glides smoothly
- * to focused nodes, while always yielding immediately when the user orbits or
- * scrolls.
+ * Frame-rate independent camera rig with:
+ *  - Silky exponential inertial wheel zoom (works cleanly for mice & trackpads)
+ *  - Smooth arc-like fly-to focus respecting the live idle rotation of `stageRef`
+ *  - Instant yield when the user grabs or scrolls
  */
-export function CameraRig() {
+export function CameraRig({ stageRef, onUserInteract }: CameraRigProps) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
 
   const graph = useGraphStore((s) => s.graph);
   const nodeIndex = useGraphStore((s) => s.nodeIndex);
@@ -25,58 +34,127 @@ export function CameraRig() {
 
   const goalPos = useRef<THREE.Vector3 | null>(null);
   const goalTarget = useRef<THREE.Vector3 | null>(null);
+  const desiredDistance = useRef<number | null>(null);
+  const dirVec = useRef(new THREE.Vector3());
+  const worldVec = useRef(new THREE.Vector3());
 
-  // Frame the entire constellation when resetting or loading a new graph.
+  // Intercept desktop wheel events in capture phase for exponential inertial zoom,
+  // while leaving OrbitControls enableZoom intact for mobile pinch-to-zoom.
   useEffect(() => {
-    const depth = Math.max(1, graph?.metadata.maxDepth ?? 2);
-    const r = shellRadius(depth);
-    const dist = Math.max(17, r * 2.15);
-    goalTarget.current = new THREE.Vector3(0, -0.2, 0);
-    goalPos.current = new THREE.Vector3(dist * 0.48, dist * 0.42, dist * 0.96);
-  }, [resetCameraTick, graph?.id, graph?.metadata.maxDepth]);
+    const dom = gl.domElement;
+    const onWheel = (e: WheelEvent) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      e.preventDefault();
+      e.stopPropagation();
 
-  // Smooth fly-to when a specific node is focused.
+      // Any manual zoom cancels a running fly-to transition immediately.
+      goalPos.current = null;
+      goalTarget.current = null;
+
+      // Normalise wheel delta across line-based mice and pixel-based trackpads.
+      let delta = e.deltaY;
+      if (e.deltaMode === 1) delta *= 24;
+      else if (e.deltaMode === 2) delta *= 240;
+
+      const currentDist =
+        desiredDistance.current ?? camera.position.distanceTo(controls.target);
+      const factor = Math.exp(Math.max(-180, Math.min(180, delta)) * 0.00145);
+      desiredDistance.current = THREE.MathUtils.clamp(
+        currentDist * factor,
+        MIN_DISTANCE,
+        MAX_DISTANCE,
+      );
+    };
+
+    dom.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => dom.removeEventListener("wheel", onWheel, true);
+  }, [gl, camera]);
+
+  // Frame the entire constellation cleanly on graph load or reset.
+  useEffect(() => {
+    const directCount = graph
+      ? graph.nodes.filter((n) => n.depth === 1).length
+      : 12;
+    const hasTransitive = (graph?.metadata.maxDepth ?? 1) >= 2;
+    const r = shellRadius(1, directCount) + (hasTransitive ? 3.4 : 0.8);
+    const dist = Math.max(18.5, r * 2.15);
+
+    desiredDistance.current = null;
+    goalTarget.current = new THREE.Vector3(0, -0.15, 0);
+    goalPos.current = new THREE.Vector3(dist * 0.36, dist * 0.44, dist * 0.9);
+  }, [resetCameraTick, graph]);
+
+  // Fly smoothly to the focused node using its live rotated world coordinates.
   useEffect(() => {
     if (!focusNodeId || focusTick === 0) return;
     const node = nodeIndex[focusNodeId];
     if (!node?.position) return;
 
-    const target = new THREE.Vector3(
+    const target = worldVec.current.set(
       node.position[0],
       node.position[1],
       node.position[2],
     );
-    // Offset radially outward so we see the node with its parent constellation behind.
+    if (stageRef.current) {
+      stageRef.current.updateMatrixWorld();
+      stageRef.current.localToWorld(target);
+    }
+
     const radial = target.clone();
-    if (radial.lengthSq() < 0.01) {
-      radial.set(0.55, 0.35, 1);
+    if (radial.lengthSq() < 0.05) {
+      radial.set(0.45, 0.36, 1);
     }
     radial.normalize();
-    const distance = node.category === "root" ? 10 : 6.4;
+
+    const dist = node.category === "root" ? 10.8 : node.isDirect ? 6.6 : 5.2;
     const pos = target
       .clone()
-      .addScaledVector(radial, distance)
-      .add(new THREE.Vector3(0, 1.4, 0));
+      .addScaledVector(radial, dist)
+      .add(new THREE.Vector3(0, 1.45, 0));
 
-    goalTarget.current = target;
+    desiredDistance.current = null;
+    goalTarget.current = target.clone();
     goalPos.current = pos;
-  }, [focusNodeId, focusTick, nodeIndex]);
+  }, [focusNodeId, focusTick, nodeIndex, stageRef]);
 
-  useFrame((_, delta) => {
+  useFrame((_, rawDelta) => {
     const controls = controlsRef.current;
-    if (!controls || !goalPos.current || !goalTarget.current) return;
+    if (!controls) return;
+    const dt = Math.min(rawDelta, 0.05);
 
-    const lerpFactor = 1 - Math.exp(-delta * 4.8);
-    camera.position.lerp(goalPos.current, lerpFactor);
-    controls.target.lerp(goalTarget.current, lerpFactor);
-    controls.update();
+    // 1) Smooth camera fly-in / zoom-out transitions.
+    if (goalPos.current && goalTarget.current) {
+      const k = 1 - Math.exp(-4.4 * dt);
+      camera.position.lerp(goalPos.current, k);
+      controls.target.lerp(goalTarget.current, k);
+      controls.update();
 
-    if (
-      camera.position.distanceTo(goalPos.current) < 0.04 &&
-      controls.target.distanceTo(goalTarget.current) < 0.04
-    ) {
-      goalPos.current = null;
-      goalTarget.current = null;
+      if (
+        camera.position.distanceTo(goalPos.current) < 0.03 &&
+        controls.target.distanceTo(goalTarget.current) < 0.03
+      ) {
+        goalPos.current = null;
+        goalTarget.current = null;
+      }
+      return;
+    }
+
+    // 2) Smooth exponential inertial wheel zoom along the current view vector.
+    if (desiredDistance.current !== null) {
+      dirVec.current.subVectors(camera.position, controls.target);
+      const currentDist = dirVec.current.length();
+      if (currentDist > 0.001) {
+        const k = 1 - Math.exp(-8.2 * dt);
+        const nextDist =
+          currentDist + (desiredDistance.current - currentDist) * k;
+        dirVec.current.multiplyScalar(nextDist / currentDist);
+        camera.position.copy(controls.target).add(dirVec.current);
+
+        if (Math.abs(desiredDistance.current - nextDist) < 0.015) {
+          desiredDistance.current = null;
+        }
+      }
     }
   });
 
@@ -85,15 +163,20 @@ export function CameraRig() {
       ref={controlsRef}
       makeDefault
       enableDamping
-      dampingFactor={0.065}
-      rotateSpeed={0.5}
-      zoomSpeed={0.78}
-      panSpeed={0.6}
-      minDistance={3.2}
-      maxDistance={110}
+      dampingFactor={0.055}
+      rotateSpeed={0.48}
+      zoomSpeed={0.72}
+      panSpeed={0.55}
+      minDistance={MIN_DISTANCE}
+      maxDistance={MAX_DISTANCE}
       onStart={() => {
         goalPos.current = null;
         goalTarget.current = null;
+        desiredDistance.current = null;
+        onUserInteract?.(true);
+      }}
+      onEnd={() => {
+        onUserInteract?.(false);
       }}
     />
   );

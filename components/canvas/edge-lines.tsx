@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useGraphStore } from "@/store/use-graph-store";
@@ -30,11 +30,11 @@ const FRAGMENT = /* glsl */ `
     float t = fract(vUv.y - uTime * uSpeed + uPhase);
     float pulse = smoothstep(0.0, 0.06, t) * smoothstep(0.24, 0.11, t);
 
-    // Taper smoothly near both endpoints so filaments tuck into nodes.
-    float ends = smoothstep(0.0, 0.07, vUv.y) * smoothstep(1.0, 0.93, vUv.y);
+    // Taper smoothly near both endpoints so filaments tuck cleanly into nodes.
+    float ends = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
 
     float alpha = (uOpacity + pulse * uPulse) * ends;
-    vec3 col = uColor + vec3(0.95, 0.92, 0.85) * (pulse * 0.35);
+    vec3 col = uColor + vec3(0.95, 0.92, 0.84) * (pulse * 0.36);
 
     gl_FragColor = vec4(col, alpha);
   }
@@ -64,18 +64,27 @@ function makeEdgeMaterial(
   });
 }
 
-const IDLE_MATERIALS: Record<EdgeKind, THREE.ShaderMaterial> = {
-  production: makeEdgeMaterial(EDGE_KIND_COLOR.production, 0.16, 0.12, 0.18, 0.0),
-  development: makeEdgeMaterial(EDGE_KIND_COLOR.development, 0.14, 0.1, 0.14, 0.25),
-  peer: makeEdgeMaterial(EDGE_KIND_COLOR.peer, 0.16, 0.11, 0.16, 0.5),
-  optional: makeEdgeMaterial(EDGE_KIND_COLOR.optional, 0.1, 0.08, 0.1, 0.75),
+const SHARED_IDLE: Record<EdgeKind, THREE.ShaderMaterial> = {
+  production: makeEdgeMaterial(EDGE_KIND_COLOR.production, 0.2, 0.11, 0.16, 0.0),
+  development: makeEdgeMaterial(EDGE_KIND_COLOR.development, 0.17, 0.09, 0.14, 0.25),
+  peer: makeEdgeMaterial(EDGE_KIND_COLOR.peer, 0.2, 0.1, 0.15, 0.5),
+  optional: makeEdgeMaterial(EDGE_KIND_COLOR.optional, 0.13, 0.08, 0.1, 0.75),
 };
-
-const ACTIVE_MATERIAL = makeEdgeMaterial("#e8cfa0", 0.55, 0.42, 0.45, 0.0);
-const DIMMED_MATERIAL = makeEdgeMaterial("#47494f", 0.03, 0.05, 0.0, 0.0);
+const SHARED_ACTIVE = makeEdgeMaterial("#e8cfa0", 0.62, 0.42, 0.46, 0.0);
+const SHARED_DIMMED = makeEdgeMaterial("#3d4047", 0.035, 0.04, 0.0, 0.0);
 
 const SHARED_UNIT_CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true);
 const UP = new THREE.Vector3(0, 1, 0);
+const ACTIVE_COLOR = new THREE.Color("#e8cfa0");
+const DIMMED_COLOR = new THREE.Color("#3b3f47");
+const IDLE_COLOR: Record<EdgeKind, THREE.Color> = {
+  production: new THREE.Color(EDGE_KIND_COLOR.production),
+  development: new THREE.Color(EDGE_KIND_COLOR.development),
+  peer: new THREE.Color(EDGE_KIND_COLOR.peer),
+  optional: new THREE.Color(EDGE_KIND_COLOR.optional),
+};
+
+const MAX_ANIMATED_EDGES = 260;
 
 interface EdgeTransform {
   id: string;
@@ -83,7 +92,81 @@ interface EdgeTransform {
   mid: [number, number, number];
   quaternion: THREE.Quaternion;
   len: number;
-  radius: number;
+  baseRadius: number;
+  isClusterLink: boolean;
+  phase: number;
+}
+
+interface SmoothEdgeProps {
+  item: EdgeTransform;
+  isActive: boolean;
+  isDimmed: boolean;
+}
+
+function SmoothEdge({ item, isActive, isDimmed }: SmoothEdgeProps) {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const material = useMemo(
+    () =>
+      makeEdgeMaterial(
+        EDGE_KIND_COLOR[item.edge.kind],
+        item.isClusterLink ? 0.22 : 0.16,
+        item.isClusterLink ? 0.14 : 0.1,
+        item.isClusterLink ? 0.14 : 0.16,
+        item.phase,
+      ),
+    [item.edge.kind, item.isClusterLink, item.phase],
+  );
+
+  useEffect(() => {
+    return () => {
+      material.dispose();
+    };
+  }, [material]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const k = 1 - Math.exp(-6.5 * dt);
+
+    const targetOpacity = isDimmed
+      ? 0.035
+      : isActive
+        ? 0.66
+        : item.isClusterLink
+          ? 0.24
+          : 0.17;
+    const targetPulse = isDimmed ? 0.0 : isActive ? 0.45 : item.isClusterLink ? 0.12 : 0.15;
+    const targetSpeed = isDimmed ? 0.04 : isActive ? 0.42 : item.isClusterLink ? 0.14 : 0.1;
+    const targetColor = isDimmed
+      ? DIMMED_COLOR
+      : isActive
+        ? ACTIVE_COLOR
+        : IDLE_COLOR[item.edge.kind];
+
+    if (!meshRef.current) return;
+    const mat = meshRef.current.material as THREE.ShaderMaterial;
+    const u = mat.uniforms;
+    u.uOpacity.value += (targetOpacity - u.uOpacity.value) * k;
+    u.uPulse.value += (targetPulse - u.uPulse.value) * k;
+    u.uSpeed.value += (targetSpeed - u.uSpeed.value) * k;
+    u.uColor.value.lerp(targetColor, k);
+
+    const targetThick = item.baseRadius * (isActive ? 2.05 : isDimmed ? 0.8 : 1);
+    const s = meshRef.current.scale;
+    const next = s.x + (targetThick - s.x) * k;
+    s.set(next, item.len, next);
+  });
+
+  return (
+    <mesh
+      ref={meshRef}
+      geometry={SHARED_UNIT_CYLINDER}
+      material={material}
+      position={item.mid}
+      quaternion={item.quaternion}
+      scale={[item.baseRadius, item.len, item.baseRadius]}
+      raycast={() => null}
+    />
+  );
 }
 
 interface Props {
@@ -107,19 +190,19 @@ export function EdgeLines({ edges, nodeById }: Props) {
     const delta = new THREE.Vector3();
     const result: EdgeTransform[] = [];
 
-    for (const edge of edges) {
+    edges.forEach((edge, idx) => {
       const a = nodeById.get(edge.source);
       const b = nodeById.get(edge.target);
-      if (!a?.position || !b?.position) continue;
+      if (!a?.position || !b?.position) return;
       if (!visibleCategories[a.category] || !visibleCategories[b.category]) {
-        continue;
+        return;
       }
 
       start.set(a.position[0], a.position[1], a.position[2]);
       end.set(b.position[0], b.position[1], b.position[2]);
       delta.subVectors(end, start);
       const len = delta.length();
-      if (len < 0.001) continue;
+      if (len < 0.001) return;
 
       const mid: [number, number, number] = [
         (start.x + end.x) * 0.5,
@@ -127,33 +210,64 @@ export function EdgeLines({ edges, nodeById }: Props) {
         (start.z + end.z) * 0.5,
       ];
 
-      // Exact unit-vector quaternion avoids Euler axis-angle distortion.
       const quaternion = new THREE.Quaternion().setFromUnitVectors(
         UP,
         delta.normalize(),
       );
 
-      const radius = 0.0085 + Math.min(0.014, edge.weight * 0.007);
-      result.push({ id: edge.id, edge, mid, quaternion, len, radius });
-    }
+      const isClusterLink = a.depth >= 1;
+      const baseRadius =
+        (isClusterLink ? 0.0075 : 0.01) + Math.min(0.012, edge.weight * 0.006);
+
+      result.push({
+        id: edge.id,
+        edge,
+        mid,
+        quaternion,
+        len,
+        baseRadius,
+        isClusterLink,
+        phase: (idx * 0.173) % 1,
+      });
+    });
 
     return result;
   }, [edges, nodeById, visibleCategories]);
 
+  // Smooth per-edge exponential transitions for typical graphs; batched fallback for huge ones.
+  if (transforms.length <= MAX_ANIMATED_EDGES) {
+    return (
+      <group>
+        {transforms.map((item) => {
+          const isActive =
+            active !== null &&
+            (active === item.edge.source || active === item.edge.target);
+          const isDimmed = active !== null && !isActive;
+          return (
+            <SmoothEdge
+              key={item.id}
+              item={item}
+              isActive={isActive}
+              isDimmed={isDimmed}
+            />
+          );
+        })}
+      </group>
+    );
+  }
+
   return (
     <group>
-      {transforms.map(({ id, edge, mid, quaternion, len, radius }) => {
+      {transforms.map(({ id, edge, mid, quaternion, len, baseRadius }) => {
         const isActive =
           active !== null && (active === edge.source || active === edge.target);
         const isDimmed = active !== null && !isActive;
-
         const material = isDimmed
-          ? DIMMED_MATERIAL
+          ? SHARED_DIMMED
           : isActive
-            ? ACTIVE_MATERIAL
-            : IDLE_MATERIALS[edge.kind];
-
-        const thickness = isActive ? radius * 1.9 : radius;
+            ? SHARED_ACTIVE
+            : SHARED_IDLE[edge.kind];
+        const thick = isActive ? baseRadius * 2 : baseRadius;
 
         return (
           <mesh
@@ -162,7 +276,7 @@ export function EdgeLines({ edges, nodeById }: Props) {
             material={material}
             position={mid}
             quaternion={quaternion}
-            scale={[thickness, len, thickness]}
+            scale={[thick, len, thick]}
             raycast={() => null}
           />
         );

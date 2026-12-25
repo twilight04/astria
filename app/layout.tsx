@@ -1,22 +1,37 @@
-import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Sans, IBM_Plex_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
   variable: "--font-sans-next",
   display: "swap",
 });
 
-const mono = JetBrains_Mono({
+const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
+  weight: ["400", "500"],
   variable: "--font-mono-next",
   display: "swap",
 });
 
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
+  variable: "--font-serif-next",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Depverse 3D — Dependency Galaxy",
-  description: "Interactive 3D dependency graph visualiser for developers.",
+  title: "Depverse — Dependency Atlas",
+  description:
+    "Spatial instrumentation for inspecting package dependency topology and install footprint.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#07080a",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({
@@ -25,8 +40,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${inter.variable} ${mono.variable}`}>
-      <body>{children}</body>
+    <html
+      lang="en"
+      className={`${plexSans.variable} ${plexMono.variable} ${instrumentSerif.variable}`}
+    >
+      <body className="overflow-hidden bg-[#07080a] text-[#f4f3ef]">
+        {children}
+      </body>
     </html>
   );
 }

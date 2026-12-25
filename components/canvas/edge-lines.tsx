@@ -1,17 +1,12 @@
-// components/canvas/edge-lines.tsx
 "use client";
 
-import { useRef } from "react";
+import { useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useGraphStore } from "@/store/use-graph-store";
-import type { GraphEdge, GraphNode } from "@/types/graph";
+import { EDGE_KIND_COLOR } from "@/lib/theme";
+import type { EdgeKind, GraphEdge, GraphNode } from "@/types/graph";
 
-/* -------------------------------------------------------------------------- */
-/* Shared time uniform — every edge material reads the same clock so the      */
-/* pulses stay in lock-step. Reads as "data flowing through the network"      */
-/* rather than independent wires twitching.                                   */
-/* -------------------------------------------------------------------------- */
 const sharedTime = { value: 0 };
 
 const VERTEX = /* glsl */ `
@@ -28,45 +23,38 @@ const FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uSpeed;
   uniform float uPulse;
+  uniform float uPhase;
   varying vec2 vUv;
 
   void main() {
-    // Moving highlight travelling from source (vUv.y = 0) to target (vUv.y = 1).
-    // Two smoothsteps form a soft band instead of a hard-edged stripe.
-    float t = fract(vUv.y - uTime * uSpeed);
-    float pulse = smoothstep(0.0, 0.08, t) * smoothstep(0.30, 0.14, t);
+    float t = fract(vUv.y - uTime * uSpeed + uPhase);
+    float pulse = smoothstep(0.0, 0.06, t) * smoothstep(0.24, 0.11, t);
 
-    // Fade at both ends so the line doesn't hard-clip at the node surface.
-    float ends = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.94, vUv.y);
+    // Taper smoothly near both endpoints so filaments tuck into nodes.
+    float ends = smoothstep(0.0, 0.07, vUv.y) * smoothstep(1.0, 0.93, vUv.y);
 
     float alpha = (uOpacity + pulse * uPulse) * ends;
-    vec3 col = uColor + vec3(pulse) * 0.9;
+    vec3 col = uColor + vec3(0.95, 0.92, 0.85) * (pulse * 0.35);
 
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
-interface EdgeMaterialSpec {
-  color: string;
-  opacity: number;
-  speed: number;
-  pulse: number;
-}
-
-function makeEdgeMaterial({
-  color,
-  opacity,
-  speed,
-  pulse,
-}: EdgeMaterialSpec): THREE.ShaderMaterial {
+function makeEdgeMaterial(
+  color: string,
+  opacity: number,
+  speed: number,
+  pulse: number,
+  phase = 0,
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(color) },
       uOpacity: { value: opacity },
-      // Same object reference across all materials — one writer, many readers.
       uTime: sharedTime,
       uSpeed: { value: speed },
       uPulse: { value: pulse },
+      uPhase: { value: phase },
     },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -76,30 +64,27 @@ function makeEdgeMaterial({
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* Three shared materials for the three visual states. Reusing instances       */
-/* means Three.js batches by material and the GPU uploads uniforms once.       */
-/* -------------------------------------------------------------------------- */
-const EDGE_MATERIAL = {
-  inactive: makeEdgeMaterial({
-    color: "#94a3b8", // slate-400 — readable, not muddy
-    opacity: 0.3,
-    speed: 0.3,
-    pulse: 0.55,
-  }),
-  active: makeEdgeMaterial({
-    color: "#67e8f9", // cyan-300 — brighter than the node hue so it pops
-    opacity: 0.85,
-    speed: 0.95,
-    pulse: 1.3,
-  }),
-  dimmed: makeEdgeMaterial({
-    color: "#334155", // slate-700 — recedes but stays legible
-    opacity: 0.06,
-    speed: 0.12,
-    pulse: 0.0,
-  }),
+const IDLE_MATERIALS: Record<EdgeKind, THREE.ShaderMaterial> = {
+  production: makeEdgeMaterial(EDGE_KIND_COLOR.production, 0.16, 0.12, 0.18, 0.0),
+  development: makeEdgeMaterial(EDGE_KIND_COLOR.development, 0.14, 0.1, 0.14, 0.25),
+  peer: makeEdgeMaterial(EDGE_KIND_COLOR.peer, 0.16, 0.11, 0.16, 0.5),
+  optional: makeEdgeMaterial(EDGE_KIND_COLOR.optional, 0.1, 0.08, 0.1, 0.75),
 };
+
+const ACTIVE_MATERIAL = makeEdgeMaterial("#e8cfa0", 0.55, 0.42, 0.45, 0.0);
+const DIMMED_MATERIAL = makeEdgeMaterial("#47494f", 0.03, 0.05, 0.0, 0.0);
+
+const SHARED_UNIT_CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true);
+const UP = new THREE.Vector3(0, 1, 0);
+
+interface EdgeTransform {
+  id: string;
+  edge: GraphEdge;
+  mid: [number, number, number];
+  quaternion: THREE.Quaternion;
+  len: number;
+  radius: number;
+}
 
 interface Props {
   edges: GraphEdge[];
@@ -109,71 +94,77 @@ interface Props {
 export function EdgeLines({ edges, nodeById }: Props) {
   const hoveredNodeId = useGraphStore((s) => s.hoveredNodeId);
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId);
+  const visibleCategories = useGraphStore((s) => s.visibleCategories);
   const active = hoveredNodeId ?? selectedNodeId;
 
-  // Single clock tick drives every edge's pulse.
   useFrame((state) => {
     sharedTime.value = state.clock.elapsedTime;
   });
 
+  const transforms = useMemo<EdgeTransform[]>(() => {
+    const start = new THREE.Vector3();
+    const end = new THREE.Vector3();
+    const delta = new THREE.Vector3();
+    const result: EdgeTransform[] = [];
+
+    for (const edge of edges) {
+      const a = nodeById.get(edge.source);
+      const b = nodeById.get(edge.target);
+      if (!a?.position || !b?.position) continue;
+      if (!visibleCategories[a.category] || !visibleCategories[b.category]) {
+        continue;
+      }
+
+      start.set(a.position[0], a.position[1], a.position[2]);
+      end.set(b.position[0], b.position[1], b.position[2]);
+      delta.subVectors(end, start);
+      const len = delta.length();
+      if (len < 0.001) continue;
+
+      const mid: [number, number, number] = [
+        (start.x + end.x) * 0.5,
+        (start.y + end.y) * 0.5,
+        (start.z + end.z) * 0.5,
+      ];
+
+      // Exact unit-vector quaternion avoids Euler axis-angle distortion.
+      const quaternion = new THREE.Quaternion().setFromUnitVectors(
+        UP,
+        delta.normalize(),
+      );
+
+      const radius = 0.0085 + Math.min(0.014, edge.weight * 0.007);
+      result.push({ id: edge.id, edge, mid, quaternion, len, radius });
+    }
+
+    return result;
+  }, [edges, nodeById, visibleCategories]);
+
   return (
     <group>
-      {edges.map((edge) => {
-        const a = nodeById.get(edge.source);
-        const b = nodeById.get(edge.target);
-        if (!a?.position || !b?.position) return null;
-
-        const isActive = active === edge.source || active === edge.target;
+      {transforms.map(({ id, edge, mid, quaternion, len, radius }) => {
+        const isActive =
+          active !== null && (active === edge.source || active === edge.target);
         const isDimmed = active !== null && !isActive;
 
         const material = isDimmed
-          ? EDGE_MATERIAL.dimmed
+          ? DIMMED_MATERIAL
           : isActive
-            ? EDGE_MATERIAL.active
-            : EDGE_MATERIAL.inactive;
+            ? ACTIVE_MATERIAL
+            : IDLE_MATERIALS[edge.kind];
 
-        // Midpoint
-        const mid: [number, number, number] = [
-          (a.position[0] + b.position[0]) / 2,
-          (a.position[1] + b.position[1]) / 2,
-          (a.position[2] + b.position[2]) / 2,
-        ];
-
-        // Direction vector
-        const dir: [number, number, number] = [
-          b.position[0] - a.position[0],
-          b.position[1] - a.position[1],
-          b.position[2] - a.position[2],
-        ];
-        const len = Math.hypot(dir[0], dir[1], dir[2]) || 0.001;
-
-        // Rotation to align +Y with dir (axis-angle → Euler approximation).
-        const up: [number, number, number] = [0, 1, 0];
-        const axis: [number, number, number] = [
-          up[1] * dir[2] - up[2] * dir[1],
-          up[2] * dir[0] - up[0] * dir[2],
-          up[0] * dir[1] - up[1] * dir[0],
-        ];
-        const axisLen = Math.hypot(axis[0], axis[1], axis[2]) || 0.001;
-        const dot = (up[0] * dir[0] + up[1] * dir[1] + up[2] * dir[2]) / len;
-        const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
-        const nx = (axis[0] / axisLen) * angle;
-        const ny = (axis[1] / axisLen) * angle;
-        const nz = (axis[2] / axisLen) * angle;
-
-        // Slightly wider than before — 0.014 vs 0.012 — but the perceived
-        // "thickness" is mostly from the shader now, not geometry.
-        const radius = 0.014 * edge.weight;
+        const thickness = isActive ? radius * 1.9 : radius;
 
         return (
           <mesh
-            key={edge.id}
-            position={mid}
-            rotation={[nx, ny, nz]}
+            key={id}
+            geometry={SHARED_UNIT_CYLINDER}
             material={material}
-          >
-            <cylinderGeometry args={[radius, radius, len, 6, 1, true]} />
-          </mesh>
+            position={mid}
+            quaternion={quaternion}
+            scale={[thickness, len, thickness]}
+            raycast={() => null}
+          />
         );
       })}
     </group>

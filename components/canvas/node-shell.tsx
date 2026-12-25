@@ -1,16 +1,15 @@
 "use client";
 
-import { useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useMemo, useRef } from "react";
+import { useFrame, extend, type ThreeElement } from "@react-three/fiber";
 import { shaderMaterial } from "@react-three/drei";
-import { extend, type ThreeElement } from "@react-three/fiber";
 import * as THREE from "three";
 
 const NodeShellMaterial = shaderMaterial(
   {
-    uColor: new THREE.Color("#22d3ee"),
-    uIntensity: 1.8,
-    uPower: 2.6,
+    uColor: new THREE.Color("#a8c7e4"),
+    uIntensity: 0.65,
+    uPower: 3.1,
     uTime: 0,
   },
   /* glsl */ `
@@ -32,10 +31,11 @@ const NodeShellMaterial = shaderMaterial(
     varying vec3 vViewDir;
 
     void main() {
-      float fres = pow(1.0 - abs(dot(vNormal, vViewDir)), uPower);
-      float pulse = 0.92 + 0.08 * sin(uTime * 1.6);
-      float alpha = clamp(fres * uIntensity * pulse, 0.0, 1.0);
-      gl_FragColor = vec4(uColor * (0.6 + fres * 1.4), alpha);
+      float ndotv = clamp(abs(dot(vNormal, vViewDir)), 0.0, 1.0);
+      float fres = pow(1.0 - ndotv, uPower);
+      float breath = 0.94 + 0.06 * sin(uTime * 0.9);
+      float alpha = clamp(fres * uIntensity * breath, 0.0, 0.85);
+      gl_FragColor = vec4(uColor * (0.45 + fres * 0.9), alpha);
     }
   `,
 );
@@ -52,10 +52,17 @@ interface NodeShellProps {
   radius: number;
   color: string;
   intensity?: number;
+  scaleFactor?: number;
 }
 
-export function NodeShell({ radius, color, intensity = 1.8 }: NodeShellProps) {
+export function NodeShell({
+  radius,
+  color,
+  intensity = 0.65,
+  scaleFactor = 1.65,
+}: NodeShellProps) {
   const matRef = useRef<InstanceType<typeof NodeShellMaterial>>(null);
+  const colorObj = useMemo(() => new THREE.Color(color), [color]);
 
   useFrame((state) => {
     if (matRef.current) {
@@ -64,13 +71,13 @@ export function NodeShell({ radius, color, intensity = 1.8 }: NodeShellProps) {
   });
 
   return (
-    <mesh scale={radius * 1.9}>
-      <sphereGeometry args={[1, 48, 48]} />
+    <mesh scale={radius * scaleFactor} raycast={() => null}>
+      <sphereGeometry args={[1, 32, 32]} />
       <nodeShellMaterial
         ref={matRef}
-        uColor={new THREE.Color(color)}
+        uColor={colorObj}
         uIntensity={intensity}
-        uPower={2.6}
+        uPower={3.1}
         transparent
         depthWrite={false}
         blending={THREE.AdditiveBlending}

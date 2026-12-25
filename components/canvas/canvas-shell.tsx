@@ -10,13 +10,15 @@ const GraphCanvas = dynamic(
 
 export function CanvasShell() {
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-[#050508]">
+    <div className="relative h-dvh w-full overflow-hidden bg-[#07080a]">
       <div className="absolute inset-0">
         <GraphCanvas />
       </div>
-      <div className="pointer-events-none absolute inset-0 z-10">
-        {/* Phase 4 HUD mounts here */}
-      </div>
+      {/* Subtle optical film grain layer */}
+      <div
+        aria-hidden="true"
+        className="atlas-grain pointer-events-none absolute inset-0 z-[5] opacity-[0.028] mix-blend-screen"
+      />
     </div>
   );
 }

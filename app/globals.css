@@ -3,71 +3,112 @@
 @theme {
   --font-sans: var(--font-sans-next), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-mono-next), ui-monospace, "SF Mono", monospace;
+  --font-serif: var(--font-serif-next), Georgia, "Times New Roman", serif;
 
-  --color-void: #04050a;
-  --color-panel: #0a0b12;
-  --color-accent-cyan: #22d3ee;
-  --color-accent-violet: #a78bfa;
-  --color-accent-amber: #fbbf24;
-  --color-accent-emerald: #34d399;
-  --color-accent-pink: #f472b6;
+  --color-obsidian: #07080a;
+  --color-graphite: #0c0d10;
+  --color-slate-surface: #121419;
+  --color-well: #090a0d;
+
+  --color-ink: #f4f3ef;
+  --color-ink-muted: #9e9d97;
+  --color-ink-subtle: #666662;
+
+  --color-brass: #e2b872;
+  --color-celestial: #a8c7e4;
+  --color-terracotta: #c89074;
+  --color-sage: #86b9a5;
+  --color-pewter: #949aa6;
+  --color-vermilion: #d65848;
 }
 
 :root {
-  --bg-void: #04050a;
-  --bg-panel: rgba(10, 11, 18, 0.72);
-  --border-hair: rgba(255, 255, 255, 0.06);
-  --border-focus: rgba(255, 255, 255, 0.18);
-  --text-primary: rgba(240, 242, 248, 0.94);
-  --text-secondary: rgba(200, 205, 220, 0.55);
-  --text-tertiary: rgba(180, 185, 200, 0.32);
-  --accent-cyan: #22d3ee;
-  --accent-violet: #a78bfa;
-  --accent-amber: #fbbf24;
+  --bg-canvas: #07080a;
+  --bg-surface: rgba(12, 13, 16, 0.86);
+  --bg-surface-solid: #0c0d10;
+  --bg-elevated: rgba(18, 20, 25, 0.92);
+  --border-hair: rgba(244, 243, 239, 0.085);
+  --border-strong: rgba(244, 243, 239, 0.16);
+  --text-primary: #f4f3ef;
+  --text-secondary: rgba(244, 243, 239, 0.64);
+  --text-tertiary: rgba(244, 243, 239, 0.4);
+  --accent-brass: #e2b872;
 }
 
 html,
 body {
-  background: var(--bg-void);
+  background: var(--bg-canvas);
   color: var(--text-primary);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
 ::selection {
-  background: rgba(34, 211, 238, 0.28);
-  color: #fff;
+  background: rgba(226, 184, 114, 0.28);
+  color: #f4f3ef;
 }
 
-/* Custom scrollbars — WebKit */
+/* Crisp architectural instrument panel surface */
+.atlas-surface {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hair);
+  backdrop-filter: blur(18px) saturate(110%);
+  -webkit-backdrop-filter: blur(18px) saturate(110%);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 243, 239, 0.045),
+    0 20px 50px -24px rgba(0, 0, 0, 0.85);
+}
+
+/* Ultra-subtle optical grain to eliminate flat digital banding */
+.atlas-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+/* Keyboard keycap styling */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.3rem;
+  border-radius: 3px;
+  border: 1px solid rgba(244, 243, 239, 0.14);
+  background: rgba(244, 243, 239, 0.04);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  color: rgba(244, 243, 239, 0.58);
+}
+
+/* Scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(244, 243, 239, 0.12);
   border-radius: 999px;
-  transition: background 0.2s;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(244, 243, 239, 0.24);
 }
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-/* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.07) transparent;
+  scrollbar-color: rgba(244, 243, 239, 0.12) transparent;
 }
 
-/* Kill number-input spinners */
+:focus-visible {
+  outline: 1px solid rgba(226, 184, 114, 0.6);
+  outline-offset: 2px;
+}
+
 input[type="number"]::-webkit-outer-spin-button,
 input[type="number"]::-webkit-inner-spin-button {
   -webkit-appearance: none;

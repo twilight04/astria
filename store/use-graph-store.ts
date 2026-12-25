@@ -31,6 +31,8 @@ export interface GraphState {
   selectedNodeId: string | null;
   hoveredNodeId: string | null;
   focusNodeId: string | null;
+  focusTick: number;
+  resetCameraTick: number;
 
   searchQuery: string;
   searchMatches: string[];
@@ -46,6 +48,7 @@ export interface GraphState {
   selectNode: (id: string | null) => void;
   hoverNode: (id: string | null) => void;
   focusNode: (id: string | null) => void;
+  triggerResetCamera: () => void;
 
   setSearchQuery: (query: string) => void;
   setViewMode: (mode: ViewMode) => void;
@@ -100,6 +103,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   selectedNodeId: null,
   hoveredNodeId: null,
   focusNodeId: null,
+  focusTick: 0,
+  resetCameraTick: 0,
 
   searchQuery: "",
   searchMatches: [],
@@ -115,8 +120,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   loadGraph: (result, sourceLabel = null) => {
     const laid = applyRadialLayout(result.graph);
-    const { nodeIndex, neighbours } = buildIndexes(result.graph);
-    set({
+    const { nodeIndex, neighbours } = buildIndexes(laid);
+    set((state) => ({
       graph: laid,
       nodeIndex,
       neighbours,
@@ -127,9 +132,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedNodeId: null,
       hoveredNodeId: null,
       focusNodeId: null,
+      resetCameraTick: state.resetCameraTick + 1,
       searchQuery: "",
       searchMatches: [],
-    });
+    }));
   },
 
   setStatus: (status) => set({ status }),
@@ -154,7 +160,17 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   selectNode: (id) => set({ selectedNodeId: id }),
   hoverNode: (id) => set({ hoveredNodeId: id }),
-  focusNode: (id) => set({ focusNodeId: id, selectedNodeId: id }),
+  focusNode: (id) =>
+    set((state) => ({
+      focusNodeId: id,
+      selectedNodeId: id,
+      focusTick: state.focusTick + 1,
+    })),
+  triggerResetCamera: () =>
+    set((state) => ({
+      focusNodeId: null,
+      resetCameraTick: state.resetCameraTick + 1,
+    })),
 
   setSearchQuery: (query) =>
     set((state) => ({
